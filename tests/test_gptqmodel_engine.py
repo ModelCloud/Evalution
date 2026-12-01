@@ -415,7 +415,6 @@ def test_load_gptqmodel_runtime_uses_quantized_loader(monkeypatch) -> None:
     assert load_calls == [
         {
             "model_id_or_path": "/tmp/model",
-            "device_map": None,
             "device": "cpu",
             "backend": "auto",
             "trust_remote_code": False,
@@ -431,6 +430,105 @@ def test_load_gptqmodel_runtime_uses_quantized_loader(monkeypatch) -> None:
     assert runtime.resolved_backend == "gptq_triton"
     assert runtime.quant_method == "gptq"
     assert runtime.runtime_format == "gptq"
+
+
+def _run_load_with_signature(monkeypatch, load, engine: GPTQModel) -> None:
+    """Drive load_gptqmodel_runtime with a GPTQModel.load stand-in that has a real signature."""
+
+    class FakeTokenizer:
+        """Provide the fake tokenizer helper used by the surrounding tests."""
+        pad_token_id = None
+        pad_token = None
+        eos_token = "</s>"
+        unk_token = "<unk>"
+        padding_side = "right"
+
+    monkeypatch.setattr(
+        "evalution.engines.gptqmodel_engine._load_tokenizer_from_model",
+        lambda *args, **kwargs: FakeTokenizer(),
+    )
+    monkeypatch.setattr(
+        "evalution.engines.gptqmodel_engine._clone_prepare_tokenizer",
+        lambda **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "evalution.engines.gptqmodel_engine._resolve_input_device",
+        lambda model, prefer=None: torch.device("cpu"),
+    )
+    monkeypatch.setattr(
+        "evalution.engines.gptqmodel_engine._import_gptqmodel",
+        lambda: SimpleNamespace(GPTQModel=SimpleNamespace(load=load)),
+    )
+    load_gptqmodel_runtime(engine, Model(path="/tmp/model"))
+
+
+class _PlacementFakeWrapper:
+    """Minimal GPTQModel wrapper returned by the signature-faithful load stand-ins."""
+
+    def __init__(self) -> None:
+        """Initialize this object."""
+        self.model = SimpleNamespace(
+            config=SimpleNamespace(_attn_implementation="sdpa"),
+            modules=lambda: iter(()),
+        )
+        self.quantize_config = None
+
+    def requires_grad_(self, value: bool):
+        """Implement requires grad for fake wrapper."""
+        del value
+        return self
+
+    def eval(self):
+        """Implement eval for fake wrapper."""
+        return self
+
+
+_REMOVED_PLACEMENT_KWARGS = ("device_map", "max_memory", "offload_folder")
+
+
+@pytest.mark.parametrize(
+    ("engine_kwargs", "expected"),
+    [
+        ({"device": "cpu"}, {"device": "cpu"}),
+        ({"device_map": "auto"}, {"placement": "accel:auto"}),
+        ({"device_map": "cuda:1", "device": "cuda:1"}, {"placement": "cuda:1", "device": "cuda:1"}),
+        ({"device_map": {"": "cpu"}}, {"placement": {"": "cpu"}}),
+    ],
+)
+def test_load_gptqmodel_runtime_uses_placement_with_weight_loader_gptqmodel(
+    monkeypatch, engine_kwargs, expected
+) -> None:
+    """GPTQModel with ``placement=`` rejects ``device_map`` (even None); Evalution must not send it."""
+
+    calls: list[dict[str, object]] = []
+
+    # Mirrors GPTQModel.load after the weight_loader migration: it raises TypeError
+    # for Accelerate placement keywords, including `device_map=None`.
+    def load(model_id_or_path, placement=None, device=None, backend="auto", trust_remote_code=False, **kwargs):
+        for name in _REMOVED_PLACEMENT_KWARGS:
+            if name in kwargs:
+                raise TypeError(f"GPTQModel.load() does not accept `{name}`")
+        calls.append({"placement": placement, "device": device})
+        return _PlacementFakeWrapper()
+
+    _run_load_with_signature(monkeypatch, load, GPTQModel(**engine_kwargs))
+
+    assert calls == [{"placement": expected.get("placement"), "device": expected.get("device")}]
+
+
+def test_load_gptqmodel_runtime_keeps_device_map_for_legacy_gptqmodel(monkeypatch) -> None:
+    """GPTQModel releases without ``placement=`` still receive Accelerate's ``device_map``."""
+
+    calls: list[dict[str, object]] = []
+
+    def load(model_id_or_path, device_map=None, device=None, backend="auto", trust_remote_code=False, **kwargs):
+        assert "placement" not in kwargs
+        calls.append({"device_map": device_map, "device": device})
+        return _PlacementFakeWrapper()
+
+    _run_load_with_signature(monkeypatch, load, GPTQModel(device_map="auto"))
+
+    assert calls == [{"device_map": "auto", "device": None}]
 
 
 def test_load_gptqmodel_runtime_prefers_triton_when_marlin_headers_are_missing(monkeypatch) -> None:
