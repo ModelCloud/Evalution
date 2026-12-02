@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -213,8 +214,12 @@ def load_gptqmodel_runtime(
     device = config.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
     wrapper = gptqmodel_module.GPTQModel.load(
         model_id_or_path=model_config.path,
-        device_map=config.device_map,
-        device=device if config.device_map is None or config.device is not None else None,
+        **_gptqmodel_placement_kwargs(
+            gptqmodel_module.GPTQModel.load,
+            device_map=config.device_map,
+            device=device,
+            explicit_device=config.device,
+        ),
         backend=backend,
         trust_remote_code=trust_remote_code,
         **load_kwargs,
@@ -259,6 +264,39 @@ def load_gptqmodel_runtime(
             or getattr(quantize_config, "format", None)
         ),
     )
+
+
+# Map Evalution's Accelerate-style device_map onto the keywords the installed GPTQModel accepts.
+def _gptqmodel_placement_kwargs(
+    load_fn: Any,
+    *,
+    device_map: str | dict[str, Any] | None,
+    device: str,
+    explicit_device: str | None,
+) -> dict[str, Any]:
+    """Translate Evalution's placement options into ``GPTQModel.load`` keywords.
+
+    GPTQModel releases that load weights through ``gptqmodel.weight_loader`` reject
+    Accelerate's ``device_map`` keyword (even ``device_map=None``) and take
+    ``placement=`` instead. Older releases still accept ``device_map``.
+    """
+
+    if device_map is None:
+        return {"device": device}
+
+    try:
+        parameters = inspect.signature(load_fn).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    if "placement" in parameters:
+        # Accelerate's "auto" maps to GPTQModel's backend-neutral automatic placement.
+        placement = "accel:auto" if device_map == "auto" else device_map
+        kwargs: dict[str, Any] = {"placement": placement}
+    else:
+        kwargs = {"device_map": device_map}
+    if explicit_device is not None:
+        kwargs["device"] = explicit_device
+    return kwargs
 
 
 # Import the installed package directly so engine behavior follows the active Python environment.
