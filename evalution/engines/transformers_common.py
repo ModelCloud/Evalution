@@ -23,7 +23,6 @@ from typing import Any
 
 import pcre
 from packaging.version import Version
-from tokenicer import Tokenicer
 
 from evalution.config import Model
 from evalution.engines.base import (
@@ -2372,13 +2371,32 @@ def _normalize_single_gguf_tokenizer_source(
     return pretrained_model_name_or_path_or_tokenizer, normalized_kwargs
 
 
+def _load_tokenizer(source: Any, **kwargs: Any) -> Any:
+    """Use GPT-QModel checkpoint normalization when its tokenizer is installed."""
+    try:
+        from gptqmodel_torch.tokenization import Tokenicer
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"gptqmodel_torch", "gptqmodel_torch.tokenization"}:
+            raise
+    else:
+        if isinstance(source, os.PathLike):
+            source = os.fspath(source)
+        return Tokenicer.load(source, strict=False, **kwargs)
+
+    if not isinstance(source, (str, os.PathLike)):
+        return source
+    from transformers import AutoTokenizer
+
+    return AutoTokenizer.from_pretrained(source, **kwargs)
+
+
 def _load_tokenizer_from_model(
     pretrained_model_name_or_path_or_tokenizer: Any,
     **kwargs: Any,
 ) -> Any:
     """Load tokenizer from model."""
     try:
-        return Tokenicer.load(pretrained_model_name_or_path_or_tokenizer, strict=False, **kwargs)
+        return _load_tokenizer(pretrained_model_name_or_path_or_tokenizer, **kwargs)
     except Exception:
         normalized_source, normalized_kwargs = _normalize_single_gguf_tokenizer_source(
             pretrained_model_name_or_path_or_tokenizer,
@@ -2390,7 +2408,7 @@ def _load_tokenizer_from_model(
             and normalized_kwargs == kwargs
         ):
             raise
-        return Tokenicer.load(normalized_source, strict=False, **normalized_kwargs)
+        return _load_tokenizer(normalized_source, **normalized_kwargs)
 
 
 def _normalize_tokenizer_special_tokens(tokenizer: Any, *, model: Any | None = None) -> None:
@@ -2400,6 +2418,14 @@ def _normalize_tokenizer_special_tokens(tokenizer: Any, *, model: Any | None = N
 
     auto_fix_pad_token = getattr(tokenizer, "auto_fix_pad_token", None)
     if not callable(auto_fix_pad_token):
+        if getattr(tokenizer, "pad_token_id", None) is None:
+            config = getattr(model, "config", None)
+            text_config = getattr(config, "text_config", None) or config
+            pad_id = getattr(text_config, "pad_token_id", None)
+            if pad_id is not None:
+                tokenizer.pad_token_id = pad_id
+            elif getattr(tokenizer, "eos_token", None) is not None:
+                tokenizer.pad_token = tokenizer.eos_token
         return
 
     if model is None:

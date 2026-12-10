@@ -166,7 +166,7 @@ class GPTQModelSession(TransformersSession):
         super(GPTQModelSession, self).close()
 
 
-# Load tokenizer metadata through Tokenicer, then attach the already-initialized inner HF model.
+# Load tokenizer metadata, then attach the already-initialized inner HF model.
 def load_gptqmodel_runtime(
     config: GPTQModel,
     model_config: Model,
