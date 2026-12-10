@@ -33,7 +33,7 @@ cd Evalution
 pip install .
 ```
 
-Core runtime dependencies stay lean: `transformers`, `datasets`, `logbar`, `PyPcre`, and `tokenicer`. 🪶
+Core runtime dependencies stay lean: `transformers`, `datasets`, `logbar`, and `PyPcre`. 🪶
 
 ## Why Evalution ✨
 
@@ -761,11 +761,13 @@ tests:
   - type: gsm8k_platinum
 ```
 
-🔤 `Tokenicer` is used to load tokenizers for the transformer, transformer-compat, OpenVINO,
+🔤 Evalution loads tokenizers for the transformer, transformer-compat, OpenVINO,
 GPTQModel, Tinygrad, vLLM, and optionally LlamaCpp engines. When `engine.model(...)` is called
 with a model config, Evalution resolves tokenizer loading in this order:
 `tokenizer` (preinitialized object), `tokenizer_path`, then `path`.
-`Tokenicer` also applies its normalization stage so pad/eos/bos token IDs are corrected before evaluation.
+When GPT-QModel’s built-in tokenizer is available, Evalution uses its checkpoint normalization.
+Other installations load checkpoint assets with Transformers’ AutoTokenizer. An explicitly supplied
+tokenizer is also supported. Missing padding uses the model's configured pad ID or the tokenizer's EOS token.
 `LlamaCpp` still uses llama.cpp's native tokenizer for scoring and prompt tokenization; the optional
 loaded tokenizer is only used to render chat templates when the caller supplies one.
 To inject a custom tokenizer, pass it through `.model(...)` on the model config:

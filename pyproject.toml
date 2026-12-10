@@ -4,14 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "Evalution"
-version = "0.0.21"
+version = "0.0.22"
 description = "Modern LLM model evaluation for Transformers, SGLang, vLLM, TensorRT-LLM, llama.cpp, GPTQModel, OpenAI-compatible HTTP backends, and OpenVINO."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 dependencies = [
     "datasets>=4.8.3",
-    "tokenicer>=0.0.13",
     "logbar>=0.4.13",
     "pypcre>=0.6.2",
     "PyYAML>=6.0",
